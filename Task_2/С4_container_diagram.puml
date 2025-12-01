@@ -1,0 +1,96 @@
+@startuml
+title Система обработки медицинских данных с Privacy by Design
+
+top to bottom direction
+
+!includeurl https://raw.githubusercontent.com/RicardoNiepel/C4-PlantUML/master/C4_Component.puml
+
+Container_Boundary(application, "Клиентские приложения") {
+  Component(web_app, "Веб-приложение", "React/Angular", "Портал пациента/сотрудника")
+  Component(mobile_app, "Мобильное приложение", "iOS/Android", "Личный кабинет пациента")
+}
+
+Container_Boundary(api_layer, "API слой") {
+  Component(api_gateway, "API Gateway", "Kong/Spring Gateway", "Единая точка входа\n• Маршрутизация\n• Rate limiting\n• SSL termination")
+}
+
+Container_Boundary(business_services, "Бизнес-сервисы") {
+  Component(appointment_service, "Сервис записей", "REST API", "Расписание и записи\n• Бронирование слотов\n• Напоминания\n• Отмена записей")
+  
+  Component(notification_service, "Сервис уведомлений", "WebSocket/Push", "Уведомления\n• Push-уведомления\n• Email/SMS\n• WebSocket соединения")
+  
+  Component(reports_service, "Сервис отчетов", "REST API", "Медицинские отчеты\n• Результаты анализов\n• Выписки и справки\n• PDF генерация")
+}
+
+Container_Boundary(core_services, "Безопасные сервисы ядра") {
+  Component(iam_service, "IAM Сервис", "OAuth2/OIDC", "Аутентификация и авторизация\n• ABAC контроль доступа\n• MFA\n• Журнал аудита доступа")
+  
+  Component(cds_service, "CDS Сервис", "API/REST", "Хранение конфиденциальных данных\n• Шифрование на уровне приложения\n• Интеграция с HSM/KMS\n• CRUD операции с PII")
+  
+  Component(tokenization_service, "Сервис токенизации", "Microservice", "Замена PII на токены\n• Детерминированная токенизация\n• Псевдонимизация данных\n• Data Minimization")
+  
+  Component(consent_service, "CMS Сервис", "API/REST", "Управление согласиями\n• Жизненный цикл согласий\n• Отзыв согласий\n• Инициация удаления данных")
+}
+
+Container_Boundary(audit_system, "Система мониторинга") {
+  Component(audit_service, "Сервис аудита", "SIEM", "Логирование и мониторинг\n• Защищенные журналы\n• Обнаружение аномалий (ML)\n• Алёрты ИБ-отделу")
+}
+
+Container_Boundary(analytics_layer, "Аналитический слой") {
+  Component(data_lake, "Data Lake", "Object Storage", "Обезличенные данные\n• Псевдонимизированные данные\n• Агрегированные данные\n• ETL процессы")
+  
+  Component(analytics_cluster, "Аналитический кластер", "Kubernetes", "Безопасная аналитика\n• Differential Privacy\n• RBAC контроль\n• Изолированные namespace")
+  
+  Component(bi_tools, "BI инструменты", "Superset/Tableau", "Визуализация с защитой\n• Статистический шум\n• Агрегированные отчеты")
+  
+  Component(ml_platform, "ML платформа", "Kubeflow/MLflow", "ML модели с защитой\n• Clean Room среда\n• Синтетические данные")
+}
+
+Container_Boundary(external_systems, "Внешние системы") {
+  Component(crm, "CRM система", "SaaS", "Работа с токенами")
+  Component(erp, "1C система", "ERP", "Бухгалтерские данные")
+  Component(partner_systems, "Системы партнеров", "API", "Исследовательские лаборатории")
+}
+
+' Connections - Клиентские приложения
+Rel(web_app, api_gateway, "Все API запросы", "HTTPS/REST")
+Rel(mobile_app, api_gateway, "Все API запросы", "HTTPS/REST")
+
+' Connections - API Gateway к бизнес-сервисам
+Rel(api_gateway, appointment_service, "Запись на прием", "REST")
+Rel(api_gateway, notification_service, "Управление уведомлениями", "REST/WebSocket")
+Rel(api_gateway, reports_service, "Запрос отчетов", "REST")
+
+' Connections - Бизнес-сервисы к ядру
+Rel(appointment_service, iam_service, "Проверка прав доступа", "gRPC")
+Rel(appointment_service, cds_service, "Получение данных пациента", "gRPC")
+Rel(reports_service, cds_service, "Доступ к медицинским данным", "gRPC")
+Rel(notification_service, iam_service, "Валидация пользователей", "gRPC")
+
+' Connections - Ядро безопасности
+Rel(api_gateway, iam_service, "Валидация токенов", "JWT")
+Rel(iam_service, cds_service, "Проверка доступа", "gRPC")
+Rel(cds_service, tokenization_service, "Запрос токенов", "gRPC")
+Rel(consent_service, cds_service, "Управление данными", "gRPC")
+
+' Connections - Аудит и мониторинг
+Rel(iam_service, audit_service, "Логи доступа", "HTTPS")
+Rel(cds_service, audit_service, "Логи операций", "HTTPS")
+Rel(appointment_service, audit_service, "Логи записей", "HTTPS")
+Rel(api_gateway, audit_service, "Логи API запросов", "HTTPS")
+
+' Connections - Аналитический слой
+Rel(tokenization_service, data_lake, "Псевдонимизированные данные", "ETL")
+Rel(cds_service, data_lake, "Агрегированные данные", "ETL")
+Rel(appointment_service, data_lake, "Данные расписания", "ETL")
+
+Rel(data_lake, analytics_cluster, "Датасеты", "Secure Transfer")
+Rel(analytics_cluster, bi_tools, "Запросы", "Internal API")
+Rel(analytics_cluster, ml_platform, "ML пайплайны", "Internal API")
+
+' External systems connections
+Rel(partner_systems, analytics_cluster, "Clean Room доступ", "Secure API")
+Rel(crm, tokenization_service, "Получение токенов", "API")
+Rel(erp, tokenization_service, "Получение токенов", "API")
+
+@enduml
