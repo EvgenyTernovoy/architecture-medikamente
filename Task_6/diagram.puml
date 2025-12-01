@@ -1,0 +1,84 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+AddElementTag("microservice", $bgColor="#D4F4DD", $borderColor="#27AE60", $fontColor="#000000")
+AddElementTag("storage", $bgColor="#E8F4FD", $borderColor="#3498DB", $fontColor="#000000")
+AddElementTag("queue", $bgColor="#FDEBD0", $borderColor="#E67E22", $fontColor="#000000")
+AddElementTag("security", $bgColor="#FDEDEC", $borderColor="#E74C3C", $fontColor="#000000")
+AddElementTag("analytics", $bgColor="#F4ECF7", $borderColor="#8E44AD", $fontColor="#000000")
+
+Person(patient, "Пациент", "Клиент медицинского центра")
+Person(doctor, "Врач", "Медицинский специалист")
+Person(analyst, "Аналитик", "Бизнес-аналитик/Data Scientist")
+
+System_Boundary(c2_boundary, "Система DQC и Хранилище Данных") {
+    Container(ingestion_service, "Сервис приема данных", "Kafka/Redis", "Сбор, буферизация и оркестрация потоков данных", $tags="queue")
+    
+    Container(dqc_engine, "DQC Engine", "Микросервис в Kubernetes", "Сканирование, классификация и обработка данных\n• ML/NLP модели\n• Регулярные выражения\n• Словари классификации", $tags="microservice")
+    
+    ContainerDb(raw_zone, "Raw Zone\n(Сырые данные)", "S3-совместимое хранилище", "Озеро сырых данных\n• Исходные + зашифрованные данные\n• Временное хранение для аудита", $tags="storage")
+    
+    ContainerDb(trusted_zone, "Trusted Zone\n(Очищенные данные)", "Columnar Storage\n(Parquet/Delta)", "Очищенные данные\n• Псевдонимизированные данные\n• Структурированные с тегами", $tags="storage")
+    
+    ContainerDb(analytics_zone, "Analytics Zone\n(Аналитика)", "OLAP/BI Layer", "Готовые витрины данных\n• Агрегированные данные\n• Оптимизированы для запросов", $tags="analytics")
+    
+    ContainerDb(sandbox_zone, "Sandbox Zone\n(Песочницы)", "Data Lakehouse", "Изолированные среды\n• Для Data Science\n• Только псевдонимизированные данные", $tags="analytics")
+    
+    Container(vault_service, "Vault Service", "Микросервис", "Хранение ключей депсевдонимизации\n• Управление секретами\n• Строгий RBAC/ABAC", $tags="security")
+    
+    Container(iam_service, "IAM Service", "Сервис авторизации", "Централизованное управление доступом\n• Политики ABAC/RBAC\n• Ролевая модель", $tags="security")
+    
+    Container(monitoring, "Monitoring & Alerting", "Victoria Metrics + Grafana", "Сбор метрик, логов и аудита\n• Мониторинг DQC-процесса\n• Алертниг по аномалиям", $tags="analytics")
+}
+
+System(source_systems, "Источники данных", "CRM, Портал, 1С, Лаборатория, Excel файлы")
+System(bi_tools, "BI-инструменты", "Superset, Power BI, Tableau")
+System(ds_tools, "Data Science Tools", "JupyterHub, MLflow")
+
+' Взаимодействия от источников к DQC
+Rel(source_systems, ingestion_service, "Отправка сырых данных", "API/Kafka")
+Rel(ingestion_service, dqc_engine, "Очередь на обработку", "Message Queue")
+
+' Взаимодействия внутри DQC Engine
+Rel(dqc_engine, vault_service, "Запрос/обновление токенов\nпсевдонимизации", "gRPC/HTTPS")
+Rel(dqc_engine, iam_service, "Проверка политик доступа", "OAuth2/OpenID Connect")
+
+' Маршрутизация данных
+Rel(dqc_engine, raw_zone, "Сохранить исходные данные\n(для аудита)", "S3 API")
+Rel(dqc_engine, trusted_zone, "Загрузить очищенные\nи классифицированные данные", "Parquet/Delta Writer")
+
+' Доступ к данным
+Rel(trusted_zone, analytics_zone, "Построение витрин\n(ETL процессы)", "Spark/Airflow")
+Rel(trusted_zone, sandbox_zone, "Копирование для анализа\n(без идентификаторов)", "Data Pipeline")
+
+' Внешние взаимодействия
+Rel(analyst, sandbox_zone, "Анализ данных\nи построение моделей", "SQL/Python API")
+Rel(analyst, bi_tools, "Построение отчетов\nи дашбордов", "Dashboard")
+Rel(bi_tools, analytics_zone, "Запросы к данным\nдля отчетности", "SQL/ODBC")
+
+Rel(patient, source_systems, "Ввод персональных\nи медицинских данных", "Портал/Мобильное приложение")
+Rel(doctor, source_systems, "Внесение медицинских\nзаписей и диагнозов", "EHR Система")
+
+' Мониторинг
+Rel(dqc_engine, monitoring, "Метрики классификации\nи качества данных", "Prometheus/OpenTelemetry")
+Rel(vault_service, monitoring, "Аудит операций\nс токенами", "Audit Logs")
+Rel(iam_service, monitoring, "Логи доступа\nи авторизации", "Access Logs")
+
+' Дополнительные связи для безопасности
+Rel(vault_service, iam_service, "Согласование политик\nдоступа к токенам", "API")
+Rel(trusted_zone, iam_service, "Проверка прав доступа\nк данным", "ABAC Policies")
+
+' Связи для аналитики
+Rel(sandbox_zone, ds_tools, "Доступ к данным\nдля ML/AI", "Python/Spark API")
+Rel(ds_tools, monitoring, "Мониторинг\nиспользования данных", "Usage Metrics")
+
+' Группировка по цветам/зонам через легенду
+legend right
+  |<color:#27AE60>Микросервисы</color>|
+  |<color:#3498DB>Хранилища данных</color>|
+  |<color:#E67E22>Очереди/Буферы</color>|
+  |<color:#E74C3C>Безопасность</color>|
+  |<color:#8E44AD>Аналитика</color>|
+end legend
+
+@enduml
